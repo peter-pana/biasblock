@@ -1,0 +1,1171 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BiasBlock — Algorithm Wrapped</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+<style>
+/* ════════════════════════════════════════════════════════
+   BIASBLOCK DESIGN TOKENS
+   Rationale: single dark base, two semantic accents.
+   Violet = thinking/action · Mint = insight · Red = flagged bias.
+════════════════════════════════════════════════════════ */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg:        #110D1A;   /* deep plum-black — matches the icon's outer tile */
+  --surface:   #1A1428;   /* slightly lifted dark violet surface */
+  --border:    #2A2040;   /* violet-tinted border */
+  --violet:    #8B5CF6;   /* right circle — periwinkle violet */
+  --violet-2:  #A78BFA;   /* hover tint */
+  --pink:      #FF2D78;   /* left circle — hot pink/magenta */
+  --pink-2:    #FF6AA8;   /* lighter pink for hover */
+  --blend:     #D946A8;   /* the overlap color — pink+violet blend */
+  --danger:    #FF4D4F;
+  --text:      #F0EDF8;   /* very slightly violet-tinted white */
+  --text-2:    #8A7FA8;   /* muted violet-gray */
+  --font:      'Inter', system-ui, sans-serif;
+  --mono:      'JetBrains Mono', ui-monospace, monospace;
+  --ring:      0 0 0 1px rgba(139,92,246,0.12);
+  --glow-pink:   0 0 40px rgba(255,45,120,0.18), 0 0 80px rgba(255,45,120,0.08);
+  --glow-violet: 0 0 40px rgba(139,92,246,0.18), 0 0 80px rgba(139,92,246,0.08);
+  --ease:      cubic-bezier(0.25, 0.1, 0.25, 1);
+
+  /* keep --mint as alias to --pink for backward compat with existing uses */
+  --mint: var(--pink);
+}
+
+html, body {
+  width: 100%; height: 100%;
+  background: var(--bg); color: var(--text);
+  font-family: var(--font); font-size: 16px; line-height: 1.6;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* subtle radial glow behind everything */
+body::before {
+  content: '';
+  position: fixed; inset: 0; pointer-events: none; z-index: 0;
+  background:
+    radial-gradient(ellipse 60% 50% at 20% 50%, rgba(255,45,120,0.07) 0%, transparent 70%),
+    radial-gradient(ellipse 60% 50% at 80% 50%, rgba(139,92,246,0.07) 0%, transparent 70%);
+}
+:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; border-radius: 4px; }
+
+/* ── Progress bar — hairline, mono-tracked ── */
+#progress-bar {
+  position: fixed; top: 0; left: 0; height: 2px;
+  background: linear-gradient(90deg, var(--pink), var(--violet)); z-index: 200;
+  transition: width .3s var(--ease);
+  box-shadow: 0 0 10px rgba(217,70,168,0.5);
+}
+#slide-counter {
+  position: fixed; top: 18px; right: 24px;
+  font-family: var(--mono); font-size: 11px; font-weight: 500;
+  color: var(--text-2); letter-spacing: .08em;
+  z-index: 99; pointer-events: none;
+}
+
+/* ── Account switcher ── */
+#account-switcher { position: fixed; top: 12px; left: 20px; z-index: 200; display: none; }
+#account-btn {
+  display: flex; align-items: center; gap: 8px;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; padding: 6px 12px 6px 7px;
+  font-family: var(--font); font-size: 13px; font-weight: 500; color: var(--text);
+  cursor: pointer; transition: border-color .15s, opacity .15s;
+}
+#account-btn:hover { border-color: rgba(139,92,246,0.4); }
+.acct-avatar {
+  width: 22px; height: 22px; border-radius: 6px;
+  background: var(--violet); color: #fff;
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--mono); font-size: 11px; font-weight: 600; flex-shrink: 0;
+}
+.acct-chevron { font-size: 9px; color: var(--text-2); transition: transform .15s; margin-left: 2px; }
+#account-switcher.open .acct-chevron { transform: rotate(180deg); }
+
+#account-dropdown {
+  position: absolute; top: calc(100% + 8px); left: 0;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 12px; padding: 5px; min-width: 216px;
+  box-shadow: var(--ring), 0 16px 40px rgba(0,0,0,.6), 0 0 0 1px rgba(139,92,246,0.1);
+  opacity: 0; transform: translateY(-6px);
+  pointer-events: none; transition: opacity .15s, transform .15s;
+}
+#account-switcher.open #account-dropdown { opacity: 1; transform: translateY(0); pointer-events: all; }
+.acct-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px; border-radius: 8px; cursor: pointer;
+  transition: background .15s; border: none; background: none;
+  width: 100%; text-align: left; font-family: var(--font);
+}
+.acct-item:hover { background: rgba(255,255,255,.04); }
+.acct-item-avatar {
+  width: 28px; height: 28px; border-radius: 7px;
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--mono); font-size: 12px; font-weight: 600; color: #fff; flex-shrink: 0;
+}
+.acct-item-avatar.p-max  { background: var(--violet); }
+.acct-item-avatar.p-lena { background: var(--mint); color: #08080A; }
+.acct-item-name { font-size: 13px; font-weight: 500; color: var(--text); }
+.acct-item-tag  { font-family: var(--mono); font-size: 10px; color: var(--text-2); margin-top: 1px; }
+.acct-item-check { margin-left: auto; font-size: 12px; color: var(--mint); opacity: 0; }
+.acct-item.active .acct-item-check { opacity: 1; }
+
+/* ── Deck & slides ── */
+#deck { position: fixed; inset: 0; }
+.slide {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 96px 24px 72px;
+  opacity: 0; visibility: hidden; pointer-events: none;
+  transform: translateY(12px);
+  transition: opacity .3s var(--ease), transform .3s var(--ease), visibility 0s linear .3s;
+  overflow-y: auto; overflow-x: hidden; z-index: 0;
+  background: var(--bg);
+}
+.slide.active {
+  opacity: 1; visibility: visible; pointer-events: all; transform: translateY(0); z-index: 1;
+  transition: opacity .3s var(--ease), transform .3s var(--ease), visibility 0s linear 0s;
+}
+.slide.exit-up { opacity: 0; transform: translateY(-12px); pointer-events: none; z-index: 1; }
+
+.slide-inner { width: min(1100px, 100%); display: flex; flex-direction: column; align-items: center; }
+
+/* ── Typography ── */
+.headline {
+  font-size: clamp(28px, 5vw, 56px); font-weight: 700;
+  letter-spacing: -0.03em; line-height: 1.12; text-align: center;
+  max-width: 18ch;
+}
+.headline-xl { font-size: clamp(40px, 6.5vw, 72px); max-width: 16ch; }
+.sub {
+  font-size: clamp(14px, 1.8vw, 16px); color: var(--text-2);
+  text-align: center; max-width: 46ch; margin-top: 14px;
+}
+.eyebrow {
+  font-family: var(--mono); font-size: 12px; font-weight: 500;
+  letter-spacing: .14em; text-transform: uppercase;
+  color: var(--text-2); text-align: center;
+}
+.accent-mint   { color: var(--pink); }
+.accent-violet { color: var(--violet-2); }
+.accent-danger { color: var(--danger); }
+
+/* ════════════════════════════════════════════════════════
+   SIGNATURE — Insight Moment
+   Ghost label in small caps · oversized mono stat ·
+   thin mint underline. One per slide.
+════════════════════════════════════════════════════════ */
+.insight { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.insight-label {
+  font-family: var(--mono); font-size: 12px; font-weight: 500;
+  letter-spacing: .18em; text-transform: uppercase;
+  color: var(--text-2); margin-bottom: 14px;
+}
+.insight-value {
+  font-family: var(--mono); font-weight: 600;
+  font-size: clamp(56px, 9vw, 80px); line-height: 1;
+  letter-spacing: -0.02em; color: var(--text);
+  padding-bottom: 18px; position: relative;
+}
+.insight-value .unit { font-size: .42em; font-weight: 500; color: var(--text-2); margin-left: .18em; }
+.insight-value::after {
+  content: ''; position: absolute; left: 8%; right: 8%; bottom: 0;
+  height: 2px; background: linear-gradient(90deg, var(--pink), var(--violet));
+  transform: scaleX(0); transform-origin: left;
+  transition: transform .5s var(--ease) .25s;
+  box-shadow: 0 0 12px rgba(217,70,168,0.6);
+}
+.insight.visible .insight-value::after { transform: scaleX(1); }
+.insight-caption { font-size: 14px; color: var(--text-2); margin-top: 14px; max-width: 44ch; }
+
+/* ── Reveal primitive (fade + 12px rise, staggered via JS) ── */
+.rv { opacity: 0; transform: translateY(12px); transition: opacity .3s var(--ease), transform .3s var(--ease); }
+.rv.visible { opacity: 1; transform: translateY(0); }
+
+/* ── Cards ── */
+.card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 16px; box-shadow: var(--ring);
+  padding: 22px 24px;
+  transition: border-color .2s, box-shadow .2s;
+}
+.card:hover { border-color: rgba(139,92,246,0.3); box-shadow: var(--ring), 0 0 24px rgba(139,92,246,0.08); }
+.card-label {
+  font-family: var(--mono); font-size: 11px; font-weight: 500;
+  letter-spacing: .12em; text-transform: uppercase;
+  color: var(--text-2); margin-bottom: 12px;
+}
+.card-num {
+  font-family: var(--mono); font-size: clamp(26px, 3.5vw, 36px);
+  font-weight: 600; line-height: 1; letter-spacing: -0.01em; color: var(--text);
+}
+.card-sub { font-size: 13px; color: var(--text-2); margin-top: 8px; line-height: 1.5; }
+
+/* ── Buttons ── */
+.btn {
+  margin-top: 40px; padding: 12px 28px;
+  border: none; border-radius: 10px;
+  background: linear-gradient(135deg, var(--pink) 0%, var(--blend) 50%, var(--violet) 100%);
+  color: #fff;
+  font-family: var(--font); font-size: 15px; font-weight: 600;
+  letter-spacing: -0.01em; cursor: pointer;
+  transition: opacity .15s, box-shadow .15s, transform .15s;
+  text-decoration: none; display: inline-block; flex-shrink: 0;
+  box-shadow: 0 4px 20px rgba(217,70,168,0.35);
+}
+.btn:hover { opacity: .9; box-shadow: 0 6px 28px rgba(217,70,168,0.5); transform: translateY(-1px); }
+.btn-ghost {
+  background: transparent; border: 1px solid var(--border); color: var(--text);
+  box-shadow: none;
+}
+.btn-ghost:hover { background: transparent; border-color: rgba(139,92,246,0.3); box-shadow: none; transform: none; }
+
+/* ── Dots ── */
+#dots { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; z-index: 99; }
+.dot {
+  position: relative; width: 5px; height: 5px; border-radius: 50%;
+  background: rgba(139,92,246,0.25); transition: background .15s, transform .15s; cursor: pointer;
+}
+.dot::before { content: ''; position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); width: 36px; height: 36px; }
+.dot.active { background: var(--pink); transform: scale(1.3); box-shadow: 0 0 8px rgba(255,45,120,0.6); }
+#kbd-hint {
+  position: fixed; bottom: 18px; right: 24px;
+  font-family: var(--mono); font-size: 10px; color: #3A3A44;
+  letter-spacing: .08em; pointer-events: none; z-index: 99;
+}
+
+/* ════════════════════════════════════════════════════════
+   S1 — INTRO
+   Rationale: typographic hero; the only visual is the mark.
+════════════════════════════════════════════════════════ */
+.bb-logo { display: flex; flex-direction: column; align-items: center; gap: 14px; margin-bottom: 48px; }
+.bb-mark { display: block; }
+.bb-wordmark {
+  font-family: var(--mono); font-size: 12px; font-weight: 600;
+  letter-spacing: .26em; text-transform: uppercase; color: var(--text-2);
+}
+.persona-chip {
+  display: inline-flex; align-items: center; gap: 9px;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 10px; padding: 8px 16px 8px 9px;
+  font-size: 13px; color: var(--text-2); margin-top: 28px;
+}
+.persona-chip .pc-avatar {
+  width: 24px; height: 24px; border-radius: 6px; background: var(--violet);
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--mono); font-size: 11px; font-weight: 600; color: #fff;
+}
+
+/* ════════════════════════════════════════════════════════
+   S-WRAPPED — Week in review
+   Rationale: one Insight Moment, three quiet supporting cards.
+════════════════════════════════════════════════════════ */
+.wrap-grid {
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  gap: 16px; width: min(820px, 100%); margin-top: 48px;
+}
+@media (max-width: 680px) { .wrap-grid { grid-template-columns: 1fr; } }
+.wrap-creator { display: flex; align-items: center; gap: 12px; }
+.wrap-creator-avatar {
+  width: 40px; height: 40px; border-radius: 10px;
+  background: #1A1A20; border: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: center; font-size: 18px; flex-shrink: 0;
+}
+.wrap-creator-name { font-size: 15px; font-weight: 600; color: var(--text); letter-spacing: -0.01em; }
+.wrap-creator-sub  { font-family: var(--mono); font-size: 11px; color: var(--text-2); margin-top: 2px; }
+.bias-badge {
+  display: inline-flex; align-items: center; gap: 7px;
+  border: 1px solid rgba(255,77,79,.4); background: rgba(255,77,79,.08);
+  border-radius: 6px; padding: 4px 10px; margin-top: 12px;
+  font-family: var(--mono); font-size: 10px; font-weight: 600;
+  letter-spacing: .14em; text-transform: uppercase; color: var(--danger);
+}
+.bias-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--danger); }
+@keyframes pulseDot { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+.bias-dot { animation: pulseDot 1.6s infinite; }
+.wrap-video-title { font-size: 14px; font-weight: 600; color: var(--text); line-height: 1.45; }
+.wrap-video-meta  { font-family: var(--mono); font-size: 11px; color: var(--text-2); margin-top: 8px; }
+
+/* ════════════════════════════════════════════════════════
+   S2 — FEED STATS
+════════════════════════════════════════════════════════ */
+.stat-grid {
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  gap: 16px; width: min(820px, 100%); margin-top: 48px;
+}
+@media (max-width: 680px) { .stat-grid { grid-template-columns: 1fr; } }
+
+/* ════════════════════════════════════════════════════════
+   S3 — CONTENT PROFILE
+   Rationale: donut + directly-labeled rows, no legend.
+════════════════════════════════════════════════════════ */
+.profile-layout {
+  display: grid; grid-template-columns: 240px 1fr;
+  gap: 56px; align-items: center;
+  width: min(820px, 100%); margin-top: 44px;
+}
+@media (max-width: 680px) { .profile-layout { grid-template-columns: 1fr; gap: 32px; justify-items: center; } }
+.donut-wrap { position: relative; width: 240px; height: 240px; }
+.donut-svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.donut-center {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; pointer-events: none;
+}
+.donut-center-num { font-family: var(--mono); font-size: 40px; font-weight: 600; line-height: 1; color: var(--text); }
+.donut-center-label {
+  font-family: var(--mono); font-size: 10px; letter-spacing: .16em;
+  text-transform: uppercase; color: var(--text-2); margin-top: 6px;
+}
+.cat-list { display: flex; flex-direction: column; gap: 14px; width: 100%; }
+.cat-row {}
+.cat-header { display: flex; align-items: baseline; gap: 10px; margin-bottom: 7px; }
+.cat-dot { width: 8px; height: 8px; border-radius: 2px; flex-shrink: 0; align-self: center; }
+.cat-name { flex: 1; font-size: 14px; font-weight: 500; color: var(--text); }
+.cat-pct { font-family: var(--mono); font-size: 14px; font-weight: 600; color: var(--text); min-width: 44px; text-align: right; }
+.cat-track { height: 4px; background: var(--border); border-radius: 4px; overflow: hidden; }
+.cat-fill { height: 100%; width: 0%; border-radius: 4px; transition: width .8s var(--ease); }
+
+/* ════════════════════════════════════════════════════════
+   S5 — STEREOTYPES
+   Rationale: the flagged pattern is the highest-contrast element.
+════════════════════════════════════════════════════════ */
+.stereo-quote {
+  font-size: clamp(24px, 4.2vw, 40px); font-weight: 700;
+  letter-spacing: -0.03em; line-height: 1.2; text-align: center; max-width: 22ch;
+}
+.stereo-flag {
+  font-family: var(--mono); font-size: 10px; font-weight: 600;
+  letter-spacing: .16em; text-transform: uppercase; color: var(--danger);
+  border: 1px solid rgba(255,77,79,.4); border-radius: 6px;
+  padding: 3px 9px; margin-bottom: 14px; display: inline-block;
+}
+.stereo-divider { width: 48px; height: 1px; background: var(--border); margin: 32px 0; }
+
+/* ════════════════════════════════════════════════════════
+   S6 — CHALLENGE
+════════════════════════════════════════════════════════ */
+.challenge-card {
+  width: min(560px, 100%); margin-top: 40px;
+  padding: 48px 40px; text-align: center;
+  display: flex; flex-direction: column; align-items: center;
+}
+.challenge-title {
+  font-size: clamp(24px, 3.5vw, 34px); font-weight: 700;
+  letter-spacing: -0.03em; line-height: 1.2; margin-top: 10px;
+}
+.challenge-sub { font-size: 14px; color: var(--text-2); margin-top: 14px; max-width: 38ch; }
+
+/* ════════════════════════════════════════════════════════
+   S7 — TRANSFORMATION
+   Rationale: before struck in gray, after in mint — contrast is meaning.
+════════════════════════════════════════════════════════ */
+.delta-grid {
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  gap: 16px; width: min(820px, 100%); margin-top: 48px;
+}
+@media (max-width: 680px) { .delta-grid { grid-template-columns: 1fr; } }
+.delta-card { text-align: center; padding: 28px 20px; }
+.delta-before {
+  font-family: var(--mono); font-size: 20px; font-weight: 500;
+  color: #4A4A56; text-decoration: line-through; text-decoration-color: #34343E;
+}
+.delta-arrow { font-family: var(--mono); font-size: 13px; color: var(--text-2); margin: 8px 0; }
+.delta-after {
+  font-family: var(--mono); font-size: clamp(34px, 4.5vw, 44px);
+  font-weight: 600; line-height: 1; color: var(--mint);
+}
+.impact-line {
+  font-size: clamp(16px, 2.2vw, 20px); font-weight: 600;
+  letter-spacing: -0.02em; color: var(--text); text-align: center;
+  margin-top: 44px; line-height: 1.5;
+}
+
+/* ════════════════════════════════════════════════════════
+   S-COMPARE — Two feeds, one platform
+   Rationale: persona accents (violet vs. mint) carry the comparison.
+════════════════════════════════════════════════════════ */
+.compare-grid {
+  display: grid; grid-template-columns: 1fr 1fr;
+  gap: 16px; width: min(880px, 100%); margin-top: 44px; align-items: stretch;
+}
+@media (max-width: 680px) { .compare-grid { grid-template-columns: 1fr; } }
+.compare-col { display: flex; flex-direction: column; gap: 22px; }
+.compare-col-max  { border-top: 2px solid var(--violet); }
+.compare-col-lena { border-top: 2px solid var(--pink); }
+.compare-head { display: flex; align-items: center; gap: 11px; }
+.compare-avatar {
+  width: 34px; height: 34px; border-radius: 8px;
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--mono); font-size: 13px; font-weight: 600; color: #fff; flex-shrink: 0;
+}
+.compare-avatar-max  { background: var(--violet); }
+.compare-avatar-lena { background: var(--mint); color: #08080A; }
+.compare-name { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.compare-tag  { font-family: var(--mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-2); margin-top: 2px; }
+.compare-cats { display: flex; flex-direction: column; gap: 11px; }
+.compare-cat-row { display: flex; align-items: center; gap: 10px; }
+.compare-cat-label {
+  font-size: 12.5px; color: var(--text-2); min-width: 132px; flex-shrink: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.compare-cat-track { flex: 1; height: 4px; background: var(--border); border-radius: 4px; overflow: hidden; }
+.compare-cat-fill { height: 100%; width: 0%; border-radius: 4px; transition: width .8s var(--ease); }
+.compare-cat-fill-max  { background: var(--violet); }
+.compare-cat-fill-lena { background: var(--pink); }
+.compare-cat-pct { font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--text); min-width: 36px; text-align: right; }
+.compare-meta {
+  font-family: var(--mono); font-size: 12px; color: var(--text-2);
+  border-top: 1px solid var(--border); padding-top: 14px; margin-top: auto;
+}
+.compare-meta strong { color: var(--text); font-weight: 600; }
+
+/* ════════════════════════════════════════════════════════
+   S8 — ENDING
+════════════════════════════════════════════════════════ */
+.final-line {
+  font-size: clamp(36px, 6vw, 64px); font-weight: 700;
+  letter-spacing: -0.03em; line-height: 1.15; text-align: center; max-width: 16ch;
+}
+.final-underline { position: relative; display: inline-block; }
+.final-underline::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: -6px;
+  height: 2px; background: linear-gradient(90deg, var(--pink), var(--violet));
+  transform: scaleX(0); transform-origin: left;
+  transition: transform .5s var(--ease) .4s;
+  box-shadow: 0 0 10px rgba(217,70,168,0.5);
+}
+.rv.visible .final-underline::after { transform: scaleX(1); }
+.final-brand {
+  font-family: var(--mono); font-size: 11px; letter-spacing: .22em;
+  text-transform: uppercase; color: var(--text-2); margin-top: 32px;
+}
+.final-btns { display: flex; gap: 12px; margin-top: 8px; flex-wrap: wrap; justify-content: center; }
+
+/* ── Reduced motion: precision means respecting it ── */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
+</style>
+</head>
+<body>
+
+<div id="progress-bar"></div>
+<div id="slide-counter">01 / 09</div>
+
+<!-- Account switcher -->
+<div id="account-switcher">
+  <button id="account-btn" onclick="toggleDropdown(event)" aria-haspopup="true">
+    <span class="acct-avatar" id="acct-btn-avatar">M</span>
+    <span id="acct-btn-name">Max</span>
+    <span class="acct-chevron">▼</span>
+  </button>
+  <div id="account-dropdown" role="menu">
+    <button class="acct-item active" id="acct-max" onclick="selectAccount('max')" role="menuitem">
+      <span class="acct-item-avatar p-max">M</span>
+      <span><span class="acct-item-name">Max, 16</span><br><span class="acct-item-tag">Gaming-Feed</span></span>
+      <span class="acct-item-check">✓</span>
+    </button>
+    <button class="acct-item" id="acct-lena" onclick="selectAccount('lena')" role="menuitem">
+      <span class="acct-item-avatar p-lena">S</span>
+      <span><span class="acct-item-name">Selina, 22</span><br><span class="acct-item-tag">Beauty-Feed</span></span>
+      <span class="acct-item-check">✓</span>
+    </button>
+  </div>
+</div>
+
+<div id="deck" role="main">
+
+  <!-- ══ S1 — Intro ══
+       Rationale: pure typographic hero; the Insight Moment (hours) is the focal point. -->
+  <section class="slide active" id="s1" aria-label="Einleitung">
+    <div class="slide-inner">
+      <div class="bb-logo rv" data-d="0">
+        <!-- BiasBlock icon — Venn diagram matching the app icon -->
+        <svg class="bb-mark" width="64" height="40" viewBox="0 0 64 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <defs>
+            <radialGradient id="gPink" cx="35%" cy="45%" r="60%">
+              <stop offset="0%" stop-color="#FF5CAA"/>
+              <stop offset="100%" stop-color="#FF1A6C"/>
+            </radialGradient>
+            <radialGradient id="gViolet" cx="65%" cy="45%" r="60%">
+              <stop offset="0%" stop-color="#A576F7"/>
+              <stop offset="100%" stop-color="#6D3FCC"/>
+            </radialGradient>
+            <radialGradient id="gBlend" cx="50%" cy="45%" r="60%">
+              <stop offset="0%" stop-color="#F060C8"/>
+              <stop offset="100%" stop-color="#C040A8"/>
+            </radialGradient>
+            <clipPath id="clipPink"><circle cx="22" cy="20" r="18"/></clipPath>
+            <clipPath id="clipViolet"><circle cx="42" cy="20" r="18"/></clipPath>
+            <filter id="glowPink" x="-50%" y="-50%" width="200%" height="200%">
+              <feGaussianBlur stdDeviation="3" result="blur"/>
+              <feComposite in="SourceGraphic" in2="blur" operator="over"/>
+            </filter>
+          </defs>
+          <!-- left pink circle -->
+          <circle cx="22" cy="20" r="18" fill="url(#gPink)" opacity="0.92"/>
+          <!-- right violet circle with overlap region -->
+          <circle cx="42" cy="20" r="18" fill="url(#gViolet)" opacity="0.88"/>
+          <!-- blend overlap -->
+          <circle cx="42" cy="20" r="18" fill="url(#gBlend)" opacity="0.72" clip-path="url(#clipPink)"/>
+        </svg>
+        <span class="bb-wordmark">BiasBlock</span>
+      </div>
+      <div class="insight rv" data-d="1" id="s1-insight">
+        <div class="insight-label">Algorithm Wrapped · 2026</div>
+        <div class="insight-value"><span id="s1-hours">27</span><span class="unit">Std.</span></div>
+        <div class="insight-caption" id="s1-caption">So lange hat dich dein Algorithmus diese Woche beschäftigt.</div>
+      </div>
+      <h1 class="headline rv" data-d="2" style="margin-top:40px;">Was hat er dir gezeigt?</h1>
+      <div class="persona-chip rv" data-d="3">
+        <span class="pc-avatar" id="s1-avatar">M</span>
+        <span id="s1-persona-line">Max, 16 · letzte 7 Tage</span>
+      </div>
+      <button class="btn rv" data-d="4" onclick="nextSlide()">Feed analysieren →</button>
+    </div>
+  </section>
+
+  <!-- ══ S-WRAPPED — Week in review ══
+       Rationale: one oversized minute count anchors; creator, bias level, and top video sit quiet beneath it. -->
+  <section class="slide" id="s-wrapped" aria-label="Wochenrückblick">
+    <div class="slide-inner">
+      <p class="eyebrow rv" data-d="0">Letzte Woche · <span id="wr-date">25.–31. Mai</span></p>
+      <div class="insight rv" data-d="1" id="wr-insight" style="margin-top:28px;">
+        <div class="insight-label">Konsumierte Minuten</div>
+        <div class="insight-value" id="wr-minutes">0</div>
+        <div class="insight-caption" id="wr-minutes-sub">Minuten Bubble-Content in 7 Tagen</div>
+      </div>
+      <div class="wrap-grid">
+        <div class="card rv" data-d="2">
+          <div class="card-label">Top-Creator</div>
+          <div class="wrap-creator">
+            <div class="wrap-creator-avatar" id="wr-avatar">🎮</div>
+            <div>
+              <div class="wrap-creator-name" id="wr-creator-name">AlphaGrind TV</div>
+              <div class="wrap-creator-sub" id="wr-creator-sub">Gaming / Maskulinität</div>
+            </div>
+          </div>
+        </div>
+        <div class="card rv" data-d="3">
+          <div class="card-label">Bubble-Intensität</div>
+          <div class="card-num"><span id="wr-level-pct">0</span><span style="font-size:.5em;color:var(--text-2);">%</span></div>
+          <div class="bias-badge"><span class="bias-dot"></span><span id="wr-level-label">Stufe Rot</span></div>
+        </div>
+        <div class="card rv" data-d="4">
+          <div class="card-label">Top-Video</div>
+          <div class="wrap-video-title" id="wr-content-title">„Warum schwache Männer die Gesellschaft zerstören"</div>
+          <div class="wrap-video-meta" id="wr-content-creator">AlphaGrind TV · 2,4 Mio. Views</div>
+        </div>
+      </div>
+      <button class="btn rv" data-d="5" onclick="nextSlide()">Monatsstatistik →</button>
+    </div>
+  </section>
+
+  <!-- ══ S2 — Feed stats ══
+       Rationale: the video count is the Insight Moment; three flagged ratios support it. -->
+  <section class="slide" id="s2" aria-label="Feed-Statistik">
+    <div class="slide-inner">
+      <p class="eyebrow rv" data-d="0" id="s2-title">Dein Feed · dieser Monat</p>
+      <div class="insight rv" data-d="1" id="s2-insight" style="margin-top:28px;">
+        <div class="insight-label">Analysierte Videos</div>
+        <div class="insight-value" id="stat1-num">0</div>
+        <div class="insight-caption" id="stat1-label">Fast zwei volle Arbeitstage Content.</div>
+      </div>
+      <div class="stat-grid">
+        <div class="card rv" data-d="2">
+          <div class="card-num"><span class="num" id="stat2-num" data-target="68" data-suffix="%">0%</span></div>
+          <div class="card-sub" id="stat2-label">Männlichkeits-fokussierte Inhalte</div>
+        </div>
+        <div class="card rv" data-d="3">
+          <div class="card-num"><span class="num" id="stat3-num" data-target="91" data-suffix="%">0%</span></div>
+          <div class="card-sub" id="stat3-label">Watchtime von nur 5 Creatorn</div>
+        </div>
+        <div class="card rv" data-d="4">
+          <div class="card-num"><span class="num accent-danger" id="stat4-num" data-target="11" data-suffix="%">0%</span></div>
+          <div class="card-sub" id="stat4-label">Karrierediversität — fast nur ein Weg</div>
+        </div>
+      </div>
+      <button class="btn rv" data-d="5" onclick="nextSlide()">Inhaltsprofil →</button>
+    </div>
+  </section>
+
+  <!-- ══ S3 — Content profile ══
+       Rationale: chart left, directly labeled rows right — no legend to cross-reference. -->
+  <section class="slide" id="s3" aria-label="Inhaltsprofil">
+    <div class="slide-inner">
+      <p class="eyebrow rv" data-d="0" id="s3-title">Inhaltsprofil · Max</p>
+      <h2 class="headline rv" data-d="1" style="font-size:clamp(24px,3.5vw,36px);margin-top:14px;">Fünf Kategorien. Eine Bubble.</h2>
+      <p class="sub rv" data-d="1" id="s3-sub">143 Videos · November 2026</p>
+      <div class="profile-layout">
+        <div class="donut-wrap rv" data-d="2" id="donutWrap">
+          <svg class="donut-svg" viewBox="0 0 120 120" id="donutSvg">
+            <circle cx="60" cy="60" r="48" fill="none" stroke="#1E1E24" stroke-width="12"/>
+          </svg>
+          <div class="donut-center">
+            <div class="donut-center-num" id="donut-num">143</div>
+            <div class="donut-center-label">Videos</div>
+          </div>
+        </div>
+        <div class="cat-list">
+          <div class="cat-row rv" data-d="3" id="cat1"><div class="cat-header"><span class="cat-dot" style="background:#8B5CF6"></span><span class="cat-name" id="cn1">Gaming &amp; Esports</span><span class="cat-pct" id="cp1" data-target="31" data-suffix="%">0%</span></div><div class="cat-track"><div class="cat-fill" id="cf1" data-w="31%" style="background:#8B5CF6"></div></div></div>
+          <div class="cat-row rv" data-d="4" id="cat2"><div class="cat-header"><span class="cat-dot" style="background:#FF2D78"></span><span class="cat-name" id="cn2">Fitness &amp; Gym</span><span class="cat-pct" id="cp2" data-target="27" data-suffix="%">0%</span></div><div class="cat-track"><div class="cat-fill" id="cf2" data-w="27%" style="background:#FF2D78"></div></div></div>
+          <div class="cat-row rv" data-d="5" id="cat3"><div class="cat-header"><span class="cat-dot" style="background:#D946A8"></span><span class="cat-name" id="cn3">Autos &amp; Technik</span><span class="cat-pct" id="cp3" data-target="19" data-suffix="%">0%</span></div><div class="cat-track"><div class="cat-fill" id="cf3" data-w="19%" style="background:#D946A8"></div></div></div>
+          <div class="cat-row rv" data-d="6" id="cat4"><div class="cat-header"><span class="cat-dot" style="background:#5B3FAB"></span><span class="cat-name" id="cn4">Fußball &amp; Sport</span><span class="cat-pct" id="cp4" data-target="14" data-suffix="%">0%</span></div><div class="cat-track"><div class="cat-fill" id="cf4" data-w="14%" style="background:#5B3FAB"></div></div></div>
+          <div class="cat-row rv" data-d="7" id="cat5"><div class="cat-header"><span class="cat-dot" style="background:#2A2040"></span><span class="cat-name" id="cn5">Sonstiges</span><span class="cat-pct" id="cp5" data-target="9" data-suffix="%">0%</span></div><div class="cat-track"><div class="cat-fill" id="cf5" data-w="9%" style="background:#2A2040"></div></div></div>
+        </div>
+      </div>
+      <button class="btn rv" data-d="8" onclick="nextSlide()">Verstärkte Muster →</button>
+    </div>
+  </section>
+
+  <!-- ══ S5 — Stereotypes ══
+       Rationale: the count is the Insight Moment; the flagged statements get the danger mark, used sparingly. -->
+  <section class="slide" id="s5" aria-label="Verstärkte Stereotype">
+    <div class="slide-inner">
+      <div class="rv" data-d="0" style="text-align:center;">
+        <span class="stereo-flag">Erkanntes Muster</span>
+        <div class="stereo-quote" id="st1-text">„Echte Männer weinen nicht"</div>
+      </div>
+      <div class="stereo-divider rv" data-d="1"></div>
+      <div class="rv" data-d="2" style="text-align:center;">
+        <div class="stereo-quote" id="st2-text">„Frauen = Ablenkung vom Erfolg"</div>
+      </div>
+      <div class="insight rv" data-d="3" id="s5-insight" style="margin-top:48px;">
+        <div class="insight-label" id="s5count-label">Vorkommen in deinem Feed · diesen Monat</div>
+        <div class="insight-value" id="s5num">0</div>
+        <div class="insight-caption" id="stCaption">Das hat dein Algorithmus am stärksten verstärkt.</div>
+      </div>
+      <button class="btn rv" data-d="4" onclick="nextSlide()">Was du tun kannst →</button>
+    </div>
+  </section>
+
+  <!-- ══ S6 — Challenge ══
+       Rationale: one card, one action — the slide asks for a single decision. -->
+  <section class="slide" id="s6" aria-label="Deine Challenge">
+    <div class="slide-inner">
+      <p class="eyebrow rv" data-d="0">Du hast es gesehen.</p>
+      <div class="card challenge-card rv" data-d="1" id="mc1">
+        <div class="card-label">Challenge dieser Woche</div>
+        <div class="challenge-title" id="mt1">Ein Creator außerhalb deiner Bubble</div>
+        <div class="challenge-sub" id="ms1">Folge einer Person, die du normalerweise nie sehen würdest. Dein Algorithmus wird es merken.</div>
+        <button class="btn" style="margin-top:32px;" onclick="nextSlide()">Ich mach's →</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══ S7 — Transformation ══
+       Rationale: contrast is meaning — gray struck-through past, mint future; no chart needed. -->
+  <section class="slide" id="s7" aria-label="Was sich ändern würde">
+    <div class="slide-inner">
+      <p class="eyebrow rv" data-d="0">Prognose · 1 Monat bewusster Feed</p>
+      <h2 class="headline rv" data-d="1" style="font-size:clamp(24px,3.5vw,36px);margin-top:14px;">Was würde sich ändern?</h2>
+      <div class="delta-grid">
+        <div class="card delta-card rv" data-d="2">
+          <div class="card-label">Diversitätsscore</div>
+          <div class="delta-before" id="b1before">19</div>
+          <div class="delta-arrow">→</div>
+          <div class="delta-after" id="b1after">78</div>
+        </div>
+        <div class="card delta-card rv" data-d="3">
+          <div class="card-label">Stereotyp-Anteil</div>
+          <div class="delta-before" id="b2before">82%</div>
+          <div class="delta-arrow">→</div>
+          <div class="delta-after" id="b2after">21%</div>
+        </div>
+        <div class="card delta-card rv" data-d="4">
+          <div class="card-label">Perspektiven</div>
+          <div class="delta-before" id="b3before">12</div>
+          <div class="delta-arrow">→</div>
+          <div class="delta-after" id="b3after">83</div>
+        </div>
+      </div>
+      <p class="impact-line rv" data-d="5" id="impactQ">Ein Monat. Ein bewussterer Feed.<br>Ein reflektierteres Männlichkeitsbild.</p>
+      <button class="btn rv" data-d="6" onclick="nextSlide()">Vergleich sehen →</button>
+    </div>
+  </section>
+
+  <!-- ══ S-COMPARE — Two feeds ══
+       Rationale: identical structure, two accent colors — the difference between the bars is the message. -->
+  <section class="slide" id="s-compare" aria-label="Vergleich">
+    <div class="slide-inner">
+      <p class="eyebrow rv" data-d="0">Gleiche Plattform</p>
+      <h2 class="headline rv" data-d="1" style="font-size:clamp(24px,3.5vw,36px);margin-top:14px;">Zwei Menschen, zwei Realitäten.</h2>
+      <div class="compare-grid">
+        <div class="card compare-col compare-col-max rv" data-d="2" id="cmp-max">
+          <div class="compare-head">
+            <div class="compare-avatar compare-avatar-max">M</div>
+            <div>
+              <div class="compare-name">Max, 16</div>
+              <div class="compare-tag">Gaming-Welt</div>
+            </div>
+          </div>
+          <div class="compare-cats">
+            <div class="compare-cat-row"><span class="compare-cat-label">Gaming &amp; Esports</span><div class="compare-cat-track"><div class="compare-cat-fill compare-cat-fill-max" data-w="31%"></div></div><span class="compare-cat-pct">31%</span></div>
+            <div class="compare-cat-row"><span class="compare-cat-label">Fitness &amp; Gym</span><div class="compare-cat-track"><div class="compare-cat-fill compare-cat-fill-max" data-w="27%"></div></div><span class="compare-cat-pct">27%</span></div>
+            <div class="compare-cat-row"><span class="compare-cat-label">Autos &amp; Technik</span><div class="compare-cat-track"><div class="compare-cat-fill compare-cat-fill-max" data-w="19%"></div></div><span class="compare-cat-pct">19%</span></div>
+          </div>
+          <div class="compare-meta"><strong>27 Std.</strong> · 143 Videos · 5 Creator</div>
+        </div>
+        <div class="card compare-col compare-col-lena rv" data-d="3" id="cmp-lena">
+          <div class="compare-head">
+            <div class="compare-avatar compare-avatar-lena">S</div>
+            <div>
+              <div class="compare-name">Selina, 22</div>
+              <div class="compare-tag">Musik-Welt</div>
+            </div>
+          </div>
+          <div class="compare-cats">
+            <div class="compare-cat-row"><span class="compare-cat-label">Musik &amp; Indie</span><div class="compare-cat-track"><div class="compare-cat-fill compare-cat-fill-lena" data-w="38%"></div></div><span class="compare-cat-pct">38%</span></div>
+            <div class="compare-cat-row"><span class="compare-cat-label">Kunst &amp; Design</span><div class="compare-cat-track"><div class="compare-cat-fill compare-cat-fill-lena" data-w="24%"></div></div><span class="compare-cat-pct">24%</span></div>
+            <div class="compare-cat-row"><span class="compare-cat-label">Nachhaltigkeit</span><div class="compare-cat-track"><div class="compare-cat-fill compare-cat-fill-lena" data-w="18%"></div></div><span class="compare-cat-pct">18%</span></div>
+          </div>
+          <div class="compare-meta"><strong>19 Std.</strong> · 97 Videos · 12 Creator</div>
+        </div>
+      </div>
+      <p class="sub rv" data-d="4" id="cmpInsight" style="margin-top:32px;">Dieselbe Plattform — aber zwei komplett verschiedene Welten.</p>
+      <button class="btn rv" data-d="5" onclick="nextSlide()">Zum Abschluss →</button>
+    </div>
+  </section>
+
+  <!-- ══ S8 — Ending ══
+       Rationale: one sentence, one mint underline — the deck ends on its thesis. -->
+  <section class="slide" id="s8" aria-label="Abschluss">
+    <div class="slide-inner">
+      <h1 class="final-line rv" data-d="0" id="finalQ">Was du <span class="final-underline">siehst</span>,<br>formt, wer du wirst.</h1>
+      <div class="rv" data-d="1" style="display:flex;flex-direction:column;align-items:center;gap:10px;margin-top:32px;">
+        <svg width="44" height="28" viewBox="0 0 64 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <defs>
+            <radialGradient id="gPink2" cx="35%" cy="45%" r="60%"><stop offset="0%" stop-color="#FF5CAA"/><stop offset="100%" stop-color="#FF1A6C"/></radialGradient>
+            <radialGradient id="gViolet2" cx="65%" cy="45%" r="60%"><stop offset="0%" stop-color="#A576F7"/><stop offset="100%" stop-color="#6D3FCC"/></radialGradient>
+            <radialGradient id="gBlend2" cx="50%" cy="45%" r="60%"><stop offset="0%" stop-color="#F060C8"/><stop offset="100%" stop-color="#C040A8"/></radialGradient>
+            <clipPath id="clipPink2"><circle cx="22" cy="20" r="18"/></clipPath>
+          </defs>
+          <circle cx="22" cy="20" r="18" fill="url(#gPink2)" opacity="0.92"/>
+          <circle cx="42" cy="20" r="18" fill="url(#gViolet2)" opacity="0.88"/>
+          <circle cx="42" cy="20" r="18" fill="url(#gBlend2)" opacity="0.72" clip-path="url(#clipPink2)"/>
+        </svg>
+        <p class="final-brand">BiasBlock</p>
+      </div>
+      <div class="final-btns rv" data-d="2">
+        <a class="btn" href="#" onclick="return false;">Mit Freunden teilen</a>
+        <a class="btn btn-ghost" href="#" onclick="goTo(0); return false;">Von vorn ansehen</a>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<div id="dots" role="tablist"></div>
+<div id="kbd-hint" aria-hidden="true">← → · swipe · click</div>
+
+<script>
+/* ════════════════════════════════════════════════════════
+   PERSONA DATA
+════════════════════════════════════════════════════════ */
+const PERSONAS = {
+  max: {
+    name: 'Max', age: 16, avatar: 'M',
+    heroHours: 27,
+    personaLine: 'Max, 16 · letzte 7 Tage',
+    s2title: 'Dein Feed · dieser Monat',
+    stats: [
+      { val: 143, suffix: '', label: 'Fast zwei volle Arbeitstage Content.' },
+      { val: 68,  suffix: '%', label: 'Männlichkeits-fokussierte Inhalte' },
+      { val: 91,  suffix: '%', label: 'Watchtime von nur 5 Creatorn' },
+      { val: 11,  suffix: '%', label: 'Karrierediversität — fast nur ein Weg' }
+    ],
+    cats: [
+      { name: 'Gaming & Esports',  pct: 31 },
+      { name: 'Fitness & Gym',     pct: 27 },
+      { name: 'Autos & Technik',   pct: 19 },
+      { name: 'Fußball & Sport',   pct: 14 },
+      { name: 'Sonstiges',         pct: 9  }
+    ],
+    s3title: 'Inhaltsprofil · Max',
+    s3sub: '143 Videos · November 2026',
+    donutTotal: 143,
+    stereotypes: ['„Echte Männer weinen nicht"', '„Frauen = Ablenkung vom Erfolg"'],
+    s5count: 1243,
+    s5countLabel: 'Vorkommen in deinem Feed · diesen Monat',
+    s5caption: 'Das hat dein Algorithmus am stärksten verstärkt.',
+    mission: {
+      title: 'Ein Creator außerhalb deiner Bubble',
+      sub: 'Folge einer Person, die du normalerweise nie sehen würdest. Dein Algorithmus wird es merken.'
+    },
+    delta: {
+      before: ['19', '82%', '12'],
+      after:  ['78', '21%', '83']
+    },
+    impactQuote: 'Ein Monat. Ein bewussterer Feed.<br>Ein reflektierteres Männlichkeitsbild.',
+    wrapped: {
+      minutes: 1387,
+      minutesSub: 'Minuten Bubble-Content in 7 Tagen',
+      creatorEmoji: '🎮',
+      creatorName: 'AlphaGrind TV',
+      creatorSub: 'Gaming / Maskulinität',
+      levelPct: 94,
+      levelLabel: 'Stufe Rot',
+      contentTitle: '„Warum schwache Männer die Gesellschaft zerstören"',
+      contentCreator: 'AlphaGrind TV · 2,4 Mio. Views'
+    }
+  },
+
+  lena: {
+    name: 'Selina', age: 22, avatar: 'S',
+    heroHours: 19,
+    personaLine: 'Selina, 22 · letzte 7 Tage',
+    s2title: 'Dein Feed · dieser Monat',
+    stats: [
+      { val: 127, suffix: '', label: 'Fast anderthalb Arbeitstage Content.' },
+      { val: 72,  suffix: '%', label: 'Aussehen-fokussierte Inhalte' },
+      { val: 89,  suffix: '%', label: 'Watchtime von nur 4 Creatorn' },
+      { val: 18,  suffix: '%', label: 'Karrierediversität — fast nur ein Bild von Frauen' }
+    ],
+    cats: [
+      { name: 'Beauty & Lifestyle',   pct: 34 },
+      { name: 'Fitness & Body Image', pct: 28 },
+      { name: 'Erfolg & Finance',     pct: 21 },
+      { name: 'Unterhaltung',         pct: 11 },
+      { name: 'Sonstiges',            pct: 6  }
+    ],
+    s3title: 'Inhaltsprofil · Selina',
+    s3sub: '127 Videos · November 2026',
+    donutTotal: 127,
+    stereotypes: ['„Erfolg = Männlichkeit"', '„Schönheit = weiblicher Wert"'],
+    s5count: 847,
+    s5countLabel: 'Vorkommen in deinem Feed · diesen Monat',
+    s5caption: 'Das hat dein Algorithmus am stärksten verstärkt.',
+    mission: {
+      title: 'Ein Creator außerhalb deiner Bubble',
+      sub: 'Folge einer Person, die du normalerweise nie sehen würdest. Dein Algorithmus wird es merken.'
+    },
+    delta: {
+      before: ['23', '76%', '14'],
+      after:  ['82', '18%', '89']
+    },
+    impactQuote: 'Ein Monat. Ein anderer Feed.<br>Eine bewusstere Wahrnehmung.',
+    wrapped: {
+      minutes: 921,
+      minutesSub: 'Minuten Bubble-Content in 7 Tagen',
+      creatorEmoji: '🌸',
+      creatorName: 'GlowUpGirls',
+      creatorSub: 'Beauty / Lifestyle',
+      levelPct: 78,
+      levelLabel: 'Stufe Rot',
+      contentTitle: '„Mein Body Check nach 30 Tagen Crash-Diet"',
+      contentCreator: 'GlowUpGirls · 1,8 Mio. Views'
+    }
+  }
+};
+
+let activePersona = 'max';
+const deFmt = n => n.toLocaleString('de-DE');
+
+/* ════════════════════════════════════════════════════════
+   NAVIGATION
+════════════════════════════════════════════════════════ */
+const slides = Array.from(document.querySelectorAll('.slide'));
+const totalSlides = slides.length;
+let current = 0;
+let animating = false;
+const triggered = new Set();
+
+const progressBar  = document.getElementById('progress-bar');
+const slideCounter = document.getElementById('slide-counter');
+function updateProgress() {
+  progressBar.style.width = ((current + 1) / totalSlides * 100) + '%';
+  slideCounter.textContent = `${String(current+1).padStart(2,'0')} / ${String(totalSlides).padStart(2,'0')}`;
+}
+
+const dotsEl = document.getElementById('dots');
+slides.forEach((_, i) => {
+  const d = document.createElement('div');
+  d.className = 'dot' + (i === 0 ? ' active' : '');
+  d.setAttribute('role', 'tab');
+  d.setAttribute('aria-label', `Slide ${i+1} von ${totalSlides}`);
+  d.tabIndex = 0;
+  d.addEventListener('click', () => goTo(i));
+  d.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') goTo(i); });
+  dotsEl.appendChild(d);
+});
+function updateDots() {
+  document.querySelectorAll('.dot').forEach((d, i) => d.classList.toggle('active', i === current));
+}
+
+function nextSlide() { goTo(current + 1); }
+function prevSlide() { goTo(current - 1); }
+
+function goTo(idx) {
+  if (animating || idx < 0 || idx >= totalSlides || idx === current) return;
+  animating = true;
+  const from = slides[current], to = slides[idx];
+  from.classList.add('exit-up'); from.classList.remove('active');
+  to.style.transition = 'none'; to.style.opacity = '0';
+  to.style.transform = idx > current ? 'translateY(12px)' : 'translateY(-12px)';
+  to.classList.add('active'); to.offsetHeight;
+  to.style.transition = ''; to.style.opacity = ''; to.style.transform = '';
+  current = idx; updateDots(); updateProgress();
+  setTimeout(() => { from.classList.remove('exit-up'); animating = false; triggerSlideAnimations(current); }, 320);
+}
+
+document.addEventListener('keydown', e => {
+  if (['BUTTON','A','INPUT'].includes(document.activeElement?.tagName)) return;
+  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); nextSlide(); }
+  if (e.key === 'ArrowLeft'  || e.key === 'ArrowUp')  { e.preventDefault(); prevSlide(); }
+  if (e.key === ' ') { e.preventDefault(); nextSlide(); }
+});
+
+slides.forEach(s => s.addEventListener('click', e => {
+  if (e.target.closest('.btn, #dots, #account-switcher')) return;
+  nextSlide();
+}));
+
+let tx = 0, ty = 0;
+document.addEventListener('touchstart', e => { tx = e.touches[0].clientX; ty = e.touches[0].clientY; }, { passive: true });
+document.addEventListener('touchend', e => {
+  const dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty;
+  if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 48) dx < 0 ? nextSlide() : prevSlide();
+}, { passive: true });
+
+/* ── Counter (eased, de-DE formatted) ── */
+function animateCounter(el, target, suffix, duration) {
+  const start = performance.now();
+  (function step(now) {
+    const t = Math.min((now - start) / duration, 1);
+    el.textContent = deFmt(Math.round((1 - Math.pow(1-t, 3)) * target)) + suffix;
+    if (t < 1) requestAnimationFrame(step);
+  })(performance.now());
+}
+
+/* ── Staggered reveal: every .rv on a slide rises 60ms apart ── */
+function revealSlide(slide, perStep = 60, base = 60) {
+  const els = Array.from(slide.querySelectorAll('.rv'));
+  els.forEach(el => el.classList.remove('visible'));
+  els.forEach(el => {
+    const d = +el.dataset.d || 0;
+    setTimeout(() => el.classList.add('visible'), base + d * perStep);
+  });
+}
+
+/* ════════════════════════════════════════════════════════
+   APPLY PERSONA
+════════════════════════════════════════════════════════ */
+function applyPersona(p) {
+  /* Switcher button */
+  document.getElementById('acct-btn-avatar').textContent = p.avatar;
+  document.getElementById('acct-btn-name').textContent   = p.name;
+  document.getElementById('acct-btn-avatar').style.background =
+    activePersona === 'lena' ? 'var(--mint)' : 'var(--violet)';
+  document.getElementById('acct-btn-avatar').style.color =
+    activePersona === 'lena' ? '#08080A' : '#fff';
+
+  /* S1 */
+  document.getElementById('s1-hours').textContent = p.heroHours;
+  document.getElementById('s1-avatar').textContent = p.avatar;
+  document.getElementById('s1-avatar').style.background =
+    activePersona === 'lena' ? 'var(--mint)' : 'var(--violet)';
+  document.getElementById('s1-avatar').style.color =
+    activePersona === 'lena' ? '#08080A' : '#fff';
+  document.getElementById('s1-persona-line').textContent = p.personaLine;
+
+  /* S2 */
+  document.getElementById('s2-title').textContent = p.s2title;
+  document.getElementById('stat1-num').textContent = '0';
+  document.getElementById('stat1-label').textContent = p.stats[0].label;
+  [2,3,4].forEach(n => {
+    const el = document.getElementById(`stat${n}-num`);
+    el.dataset.target = p.stats[n-1].val; el.dataset.suffix = p.stats[n-1].suffix;
+    el.textContent = '0' + p.stats[n-1].suffix;
+    document.getElementById(`stat${n}-label`).textContent = p.stats[n-1].label;
+  });
+
+  /* S3 */
+  document.getElementById('s3-title').textContent = p.s3title;
+  document.getElementById('s3-sub').textContent   = p.s3sub;
+  document.getElementById('donut-num').textContent = p.donutTotal;
+  p.cats.forEach((c, i) => {
+    const n = i + 1;
+    document.getElementById(`cn${n}`).textContent = c.name;
+    const pct = document.getElementById(`cp${n}`);
+    pct.dataset.target = c.pct; pct.textContent = '0%';
+    const fill = document.getElementById(`cf${n}`);
+    fill.dataset.w = c.pct + '%'; fill.style.width = '0%';
+  });
+
+  /* S5 */
+  document.getElementById('st1-text').textContent = p.stereotypes[0];
+  document.getElementById('st2-text').textContent = p.stereotypes[1];
+  document.getElementById('s5num').textContent = '0';
+  document.getElementById('s5count-label').textContent = p.s5countLabel;
+  document.getElementById('stCaption').textContent = p.s5caption;
+
+  /* S6 */
+  document.getElementById('mt1').textContent = p.mission.title;
+  document.getElementById('ms1').textContent = p.mission.sub;
+
+  /* S7 */
+  [1,2,3].forEach(n => {
+    document.getElementById(`b${n}before`).textContent = p.delta.before[n-1];
+    document.getElementById(`b${n}after`).textContent  = p.delta.after[n-1];
+  });
+  document.getElementById('impactQ').innerHTML = p.impactQuote;
+
+  /* S-Wrapped */
+  const w = p.wrapped;
+  document.getElementById('wr-minutes').textContent = '0';
+  document.getElementById('wr-minutes-sub').textContent = w.minutesSub;
+  document.getElementById('wr-avatar').textContent = w.creatorEmoji;
+  document.getElementById('wr-creator-name').textContent = w.creatorName;
+  document.getElementById('wr-creator-sub').textContent = w.creatorSub;
+  document.getElementById('wr-level-pct').textContent = '0';
+  document.getElementById('wr-level-label').textContent = w.levelLabel;
+  document.getElementById('wr-content-title').textContent = w.contentTitle;
+  document.getElementById('wr-content-creator').textContent = w.contentCreator;
+}
+
+/* ════════════════════════════════════════════════════════
+   PERSONA SWITCHER
+════════════════════════════════════════════════════════ */
+function toggleDropdown(e) {
+  e.stopPropagation();
+  document.getElementById('account-switcher').classList.toggle('open');
+}
+function selectAccount(persona) {
+  document.getElementById('account-switcher').classList.remove('open');
+  if (persona === activePersona) return;
+  activePersona = persona;
+  applyPersona(PERSONAS[activePersona]);
+  document.getElementById('acct-max').classList.toggle('active', persona === 'max');
+  document.getElementById('acct-lena').classList.toggle('active', persona === 'lena');
+  triggered.clear();
+  triggerSlideAnimations(current, true);
+}
+document.addEventListener('click', () => {
+  document.getElementById('account-switcher').classList.remove('open');
+});
+
+/* ════════════════════════════════════════════════════════
+   SLIDE ANIMATIONS
+════════════════════════════════════════════════════════ */
+function triggerSlideAnimations(idx, force = false) {
+  if (triggered.has(idx) && !force) return;
+  triggered.add(idx);
+  const slide = slides[idx];
+  revealSlide(slide);
+  [animS1, animSWrapped, animS2, animS3, animS5, animS6, animS7, animSCompare, animS8][idx]?.();
+}
+
+function animS1() {
+  setTimeout(() => document.getElementById('s1-insight').classList.add('visible'), 140);
+}
+
+function animSWrapped() {
+  const w = PERSONAS[activePersona].wrapped;
+  document.getElementById('wr-insight').classList.remove('visible');
+  setTimeout(() => {
+    document.getElementById('wr-insight').classList.add('visible');
+    animateCounter(document.getElementById('wr-minutes'), w.minutes, '', 900);
+  }, 160);
+  setTimeout(() => {
+    animateCounter(document.getElementById('wr-level-pct'), w.levelPct, '', 700);
+  }, 320);
+}
+
+function animS2() {
+  const p = PERSONAS[activePersona];
+  document.getElementById('s2-insight').classList.remove('visible');
+  setTimeout(() => {
+    document.getElementById('s2-insight').classList.add('visible');
+    animateCounter(document.getElementById('stat1-num'), p.stats[0].val, p.stats[0].suffix, 900);
+  }, 160);
+  [2,3,4].forEach((n, i) => {
+    const el = document.getElementById(`stat${n}-num`);
+    el.textContent = '0' + el.dataset.suffix;
+    setTimeout(() => animateCounter(el, +el.dataset.target, el.dataset.suffix, 700), 280 + i * 60);
+  });
+}
+
+function animS3() {
+  const p = PERSONAS[activePersona];
+  const colors = ['#8B5CF6', '#FF2D78', '#D946A8', '#5B3FAB', '#2A2040'];
+  setTimeout(() => drawDonut(p.cats.map(c => c.pct), colors), 200);
+  [1,2,3,4,5].forEach((n, i) => {
+    const fill = document.getElementById(`cf${n}`);
+    const pct  = document.getElementById(`cp${n}`);
+    fill.style.width = '0%'; pct.textContent = '0%';
+    setTimeout(() => {
+      fill.style.width = fill.dataset.w;
+      animateCounter(pct, +pct.dataset.target, '%', 700);
+    }, 280 + i * 60);
+  });
+}
+
+function drawDonut(pcts, colors) {
+  const svg = document.getElementById('donutSvg');
+  svg.querySelectorAll('.donut-seg').forEach(el => el.remove());
+  const r = 48, circ = 2 * Math.PI * r;
+  let offset = 0;
+  pcts.forEach((pct, i) => {
+    const dash = (pct / 100) * circ;
+    const seg = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    seg.setAttribute('cx', 60); seg.setAttribute('cy', 60); seg.setAttribute('r', r);
+    seg.setAttribute('fill', 'none');
+    seg.setAttribute('stroke', colors[i]);
+    seg.setAttribute('stroke-width', 12);
+    seg.setAttribute('stroke-dasharray', `0 ${circ}`);
+    seg.setAttribute('stroke-dashoffset', -offset);
+    seg.classList.add('donut-seg');
+    svg.appendChild(seg);
+    const gapDash = Math.max(dash - 2, 0);
+    setTimeout(() => {
+      seg.style.transition = 'stroke-dasharray .7s cubic-bezier(0.25,0.1,0.25,1)';
+      seg.setAttribute('stroke-dasharray', `${gapDash} ${circ - gapDash}`);
+    }, 120 + i * 60);
+    offset += dash;
+  });
+}
+
+function animS5() {
+  const p = PERSONAS[activePersona];
+  document.getElementById('s5-insight').classList.remove('visible');
+  setTimeout(() => {
+    document.getElementById('s5-insight').classList.add('visible');
+    animateCounter(document.getElementById('s5num'), p.s5count, '', 1100);
+  }, 300);
+}
+
+function animS6() {}
+
+function animS7() {}
+
+function animSCompare() {
+  document.querySelectorAll('.compare-cat-fill').forEach(f => f.style.width = '0%');
+  setTimeout(() => {
+    document.querySelectorAll('#cmp-max .compare-cat-fill').forEach(f => f.style.width = f.dataset.w);
+  }, 320);
+  setTimeout(() => {
+    document.querySelectorAll('#cmp-lena .compare-cat-fill').forEach(f => f.style.width = f.dataset.w);
+  }, 440);
+}
+
+function animS8() {}
+
+/* ── Init ── */
+applyPersona(PERSONAS.max);
+updateProgress();
+setTimeout(() => triggerSlideAnimations(0), 80);
+</script>
+</body>
+</html>
